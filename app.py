@@ -2,12 +2,12 @@
 import streamlit as st
 
 st.set_page_config(
-    page_title="Lost Angeloi Analytics",
+    page_title="Manatzaraioi Analytics",
     page_icon="🏀",
     layout="wide",
 )
 
-st.title("🏀 Lost Angeloi Analytics")
+st.title("🏀 Manatzaraioi Analytics")
 st.subheader("Manatzaraioi Fantasy League | 2026–27")
 
 st.success("Our fantasy analytics headquarters is online!")
