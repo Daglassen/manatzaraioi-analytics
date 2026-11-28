@@ -1,6 +1,9 @@
-import streamlit as st
 import time
 
+import pandas as pd
+import streamlit as st
+
+from ingestion.yahoo_html_parser import parse_matchup_html
 from yahoo_oauth import (
     CALLBACK_KEYS, SafeError, Settings, TransactionStore, authorization_url,
     Discovery, disconnect, exchange_code, fetch_user_guid, owner_setup_active,
@@ -58,6 +61,42 @@ def main():
     if st.button("Disconnect"):
         disconnect(st.session_state, store)
         st.rerun()
+
+    # Manual Yahoo HTML import
+    st.divider()
+    st.subheader("🏀 Import Matchup HTML")
+
+    uploaded_file = st.file_uploader(
+        "Upload a saved Yahoo matchup HTML file",
+        type=["html", "htm"],
+        help="Upload a locally saved matchup page. No Yahoo API access required.",
+    )
+
+    if uploaded_file is not None:
+        if uploaded_file.size > 5 * 1024 * 1024:
+            st.error("HTML file exceeds the 5 MB limit.")
+        else:
+            try:
+                html = uploaded_file.getvalue().decode("utf-8-sig")
+                records = parse_matchup_html(html)
+                df = pd.DataFrame(records)
+
+                st.success(
+                    f"Successfully parsed Week {records[0]['week']}!"
+                )
+
+                st.dataframe(
+                    df,
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+                st.caption(
+                    "Preview only. No matchup data has been saved."
+                )
+
+            except (ValueError, UnicodeError) as error:
+                st.error(f"Could not parse matchup HTML: {error}")
 
     if not owner_setup_active(st.session_state, settings):
         st.session_state.pop("yahoo_discovery", None)
