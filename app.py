@@ -1,25 +1,169 @@
-
 import streamlit as st
+import time
 
-st.set_page_config(
-    page_title="Manatzaraioi Analytics",
-    page_icon="🏀",
-    layout="wide",
+from yahoo_oauth import (
+    CALLBACK_KEYS, SafeError, Settings, TransactionStore, authorization_url,
+    Discovery, disconnect, exchange_code, fetch_user_guid, owner_setup_active,
+    password_matches, test_authorized_user,
 )
 
-st.title("🏀 Manatzaraioi Analytics")
-st.subheader("Manatzaraioi Fantasy League | 2026–27")
 
-st.success("Our fantasy analytics headquarters is online!")
+st.set_page_config(page_title="Manatzaraioi Analytics", page_icon="🏀", layout="wide")
 
-st.divider()
 
-col1, col2, col3 = st.columns(3)
+@st.cache_resource(show_spinner=False)
+def transaction_store():
+    # The only shared resource is the bounded, locked code rendezvous. Never cache tokens.
+    return TransactionStore()
 
-col1.metric("League Teams", 12)
-col2.metric("Categories", 11)
-col3.metric("Our Team", "Lost Angeloi")
 
-st.info("Weekly rankings and all-play analytics are coming soon.")
+def handle_callback(store):
+    if not any(key in st.query_params for key in CALLBACK_KEYS):
+        return
+    params = {key: st.query_params.get_all(key) for key in CALLBACK_KEYS if key in st.query_params}
+    # Clear before rendering anything; never echo callback values, including error descriptions.
+    st.query_params.clear()
+    try:
+        store.receive(params)
+    except SafeError as error:
+        st.error(str(error))
+    else:
+        st.success("Yahoo response received. Close this tab and return to the original app tab.")
+    st.stop()
 
-st.caption("Μπορεί να είμαστε Lost, αλλά δεν είμαστε χαμένοι! 🏆")
+
+def main():
+    store = transaction_store()
+    # Callback tabs may have no session state. They cannot claim codes or view private data.
+    handle_callback(store)
+    st.title("🏀 Manatzaraioi Analytics")
+    try:
+        settings = Settings.from_secrets(st.secrets)
+    except (SafeError, FileNotFoundError):
+        st.error("Secure access is not configured. Set the required secrets listed in the README.")
+        st.stop()
+
+    if not st.session_state.get("operator_authenticated"):
+        with st.form("operator_login"):
+            st.text_input("Operator access password", type="password", key="operator_password")
+            submitted = st.form_submit_button("Unlock")
+        if submitted:
+            candidate = st.session_state.pop("operator_password", "")
+            if password_matches(candidate, settings.app_password):
+                st.session_state.operator_authenticated = True
+                st.rerun()
+            st.error("Access denied.")
+        st.stop()
+
+    if st.button("Disconnect"):
+        disconnect(st.session_state, store)
+        st.rerun()
+
+    if not owner_setup_active(st.session_state, settings):
+        st.session_state.pop("yahoo_discovery", None)
+        st.session_state.pop("yahoo_setup_until", None)
+        if st.session_state.get("yahoo_pending_mode") == "discover":
+            old = st.session_state.pop("yahoo_pending", None)
+            if old is not None:
+                store.cancel(old)
+            st.session_state.pop("yahoo_pending_mode", None)
+
+    discovering = settings.allowed_guid is None
+    if discovering:
+        # No configured GUID can ever lead to normal connected/data access.
+        st.session_state.pop("yahoo_tokens", None)
+        st.session_state.pop("yahoo_verified", None)
+        if not settings.discovery_enabled:
+            st.info("Account setup is incomplete. The owner must enable GUID discovery in Cloud Secrets.")
+            st.stop()
+        if not owner_setup_active(st.session_state, settings):
+            st.info("Owner setup discovers an account identifier. It does not authorize that account.")
+            with st.form("owner_setup"):
+                st.text_input("Owner setup password", type="password", key="owner_setup_password")
+                submitted = st.form_submit_button("Unlock owner setup")
+            if submitted:
+                candidate = st.session_state.pop("owner_setup_password", "")
+                if password_matches(candidate, settings.owner_setup_password):
+                    st.session_state.yahoo_setup_until = time.monotonic() + 300
+                    st.rerun()
+                st.error("Access denied.")
+            st.stop()
+        result = st.session_state.get("yahoo_discovery")
+        if result is not None:
+            if time.monotonic() >= result.expires_at:
+                st.session_state.pop("yahoo_discovery", None)
+            else:
+                st.warning("Account is not authorized yet. Verify that you signed in to the intended Yahoo account.")
+                st.code(result.guid, language=None)
+                st.info("Copy this GUID into YAHOO_ALLOWED_USER_GUID in Cloud Secrets, disable discovery, then reconnect. No tokens have been retained.")
+                st.stop()
+
+    tokens = st.session_state.get("yahoo_tokens")
+    if tokens is not None and tokens.expired():
+        st.session_state.pop("yahoo_tokens", None)
+        st.session_state.pop("yahoo_verified", None)
+        tokens = None
+        st.info("Yahoo connection expired. Connect again.")
+
+    if tokens is None:
+        if st.button("Discover Yahoo GUID" if discovering else "Connect to Yahoo"):
+            old = st.session_state.pop("yahoo_pending", None)
+            if old is not None:
+                store.cancel(old)
+            try:
+                st.session_state.yahoo_pending = store.begin()
+                st.session_state.yahoo_pending_mode = "discover" if discovering else "connect"
+            except SafeError as error:
+                st.error(str(error))
+
+        pending = st.session_state.get("yahoo_pending")
+        if pending is not None:
+            st.info("Keep this tab open. Authorize Yahoo in the new tab, then return here within five minutes.")
+            st.link_button("Authorize with Yahoo in a new tab", authorization_url(settings, pending))
+            if st.button("Complete connection"):
+                try:
+                    code = store.claim(pending)
+                    if code is None:
+                        st.info("Waiting for Yahoo. Finish authorization in the other tab first.")
+                    else:
+                        st.session_state.pop("yahoo_pending", None)
+                        mode = st.session_state.pop("yahoo_pending_mode", None)
+                        if mode != ("discover" if discovering else "connect"):
+                            raise SafeError("Connection mode changed. Start a new connection.")
+                        tokens = exchange_code(settings, code)
+                        if discovering:
+                            # Owner authorization is checked again after network I/O.
+                            guid = fetch_user_guid(tokens)
+                            del tokens
+                            if not owner_setup_active(st.session_state, settings):
+                                raise SafeError("Owner setup expired. Unlock setup and start again.")
+                            st.session_state.yahoo_discovery = Discovery(
+                                guid, st.session_state.yahoo_setup_until,
+                            )
+                            st.rerun()
+                        # Account verification is also the minimal authenticated API test.
+                        test_authorized_user(tokens, settings.allowed_guid)
+                        st.session_state.yahoo_tokens = tokens
+                        st.session_state.yahoo_verified = True
+                        st.rerun()
+                except SafeError as error:
+                    store.cancel(pending)
+                    st.session_state.pop("yahoo_pending", None)
+                    st.session_state.pop("yahoo_pending_mode", None)
+                    st.error(str(error))
+        st.stop()
+
+    if st.button("Run read-only API test"):
+        try:
+            test_authorized_user(tokens, settings.allowed_guid)
+        except SafeError as error:
+            st.session_state.pop("yahoo_tokens", None)
+            st.session_state.pop("yahoo_verified", None)
+            st.error(str(error))
+            st.stop()
+    st.success("Authorized Yahoo account connected. Read-only Fantasy API test passed (HTTP 200).")
+    st.caption("No league data is displayed or stored. Connection ends on session loss, expiry, or Disconnect.")
+
+
+if __name__ == "__main__":
+    main()
