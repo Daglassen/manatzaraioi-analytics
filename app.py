@@ -1,8 +1,9 @@
+
+import json
 import time
 
 import pandas as pd
 import streamlit as st
-import json
 
 from ingestion.yahoo_html_parser import parse_matchup_html
 from yahoo_oauth import (
@@ -12,133 +13,290 @@ from yahoo_oauth import (
 )
 
 
-st.set_page_config(page_title="Manatzaraioi Analytics", page_icon="🏀", layout="wide")
+st.set_page_config(
+    page_title="Manatzaraioi Analytics",
+    page_icon="🏀",
+    layout="wide",
+)
 
 
 @st.cache_resource(show_spinner=False)
 def transaction_store():
-    # The only shared resource is the bounded, locked code rendezvous. Never cache tokens.
+    # The only shared resource is the bounded, locked code rendezvous.
+    # Never cache tokens.
     return TransactionStore()
 
 
 def handle_callback(store):
     if not any(key in st.query_params for key in CALLBACK_KEYS):
         return
-    params = {key: st.query_params.get_all(key) for key in CALLBACK_KEYS if key in st.query_params}
-    # Clear before rendering anything; never echo callback values, including error descriptions.
+
+    params = {
+        key: st.query_params.get_all(key)
+        for key in CALLBACK_KEYS
+        if key in st.query_params
+    }
+
+    # Never echo callback values or error descriptions.
     st.query_params.clear()
+
     try:
         store.receive(params)
     except SafeError as error:
         st.error(str(error))
     else:
-        st.success("Yahoo response received. Close this tab and return to the original app tab.")
+        st.success(
+            "Yahoo response received. Close this tab and "
+            "return to the original app tab."
+        )
+
     st.stop()
+
+
+def render_matchup_import():
+    """Preview manually exported Yahoo matchup data."""
+
+    st.divider()
+    st.subheader("🏀 Import Matchup Results")
+
+    uploaded_file = st.file_uploader(
+        "Upload a matchup HTML or weekly JSON export",
+        type=["html", "htm", "json"],
+    )
+
+    if uploaded_file is None:
+        return
+
+    if uploaded_file.size > 10 * 1024 * 1024:
+        st.error("File exceeds the 10 MB limit.")
+        return
+
+    try:
+        content = uploaded_file.getvalue().decode("utf-8-sig")
+
+        if uploaded_file.name.lower().endswith(".json"):
+            payload = json.loads(content)
+
+            if (
+                not isinstance(payload, dict)
+                or payload.get("format")
+                != "manatzaraioi-matchups-v1"
+            ):
+                raise ValueError("Invalid weekly export format")
+
+            matchups = payload.get("matchups")
+
+            if not isinstance(matchups, list) or len(matchups) != 6:
+                raise ValueError("Expected exactly 6 matchups")
+
+            records = []
+
+            for matchup in matchups:
+                if not isinstance(matchup, dict):
+                    raise ValueError("Invalid matchup entry")
+
+                html = matchup.get("html")
+
+                if not isinstance(html, str):
+                    raise ValueError("Invalid matchup HTML")
+
+                parsed = parse_matchup_html(html)
+
+                if len(parsed) != 2:
+                    raise ValueError("Each matchup must have 2 teams")
+
+                records.extend(parsed)
+
+            weeks = {r["week"] for r in records}
+            leagues = {r["league_id"] for r in records}
+            teams = {r["team_id"] for r in records}
+
+            if (
+                len(weeks) != 1
+                or len(leagues) != 1
+                or len(teams) != 12
+                or len(records) != 12
+            ):
+                raise ValueError(
+                    "Expected one league, one week, "
+                    "and 12 distinct teams"
+                )
+
+            if next(iter(leagues)) != 48560:
+                raise ValueError("Unexpected league ID")
+
+            for record in records:
+                opponent = record["opponent_id"]
+
+                matches = [
+                    other
+                    for other in records
+                    if other["team_id"] == opponent
+                    and other["opponent_id"] == record["team_id"]
+                ]
+
+                if len(matches) != 1:
+                    raise ValueError(
+                        "Invalid matchup opponent mapping"
+                    )
+
+            st.success(
+                f"Week {records[0]['week']}: "
+                "6 matchups, 12 teams imported!"
+            )
+
+        else:
+            records = parse_matchup_html(content)
+
+            st.success(
+                f"Successfully parsed Week {records[0]['week']}!"
+            )
+
+        df = pd.DataFrame(records)
+
+        st.dataframe(
+            df,
+            use_container_width=True,
+            hide_index=True,
+        )
+
+        st.caption(
+            "Preview only. No matchup data has been saved."
+        )
+
+    except (ValueError, UnicodeError, TypeError, KeyError) as error:
+        st.error(f"Could not parse import: {error}")
 
 
 def main():
     store = transaction_store()
-    # Callback tabs may have no session state. They cannot claim codes or view private data.
+
+    # Callback tabs cannot claim codes or view private data.
     handle_callback(store)
+
     st.title("🏀 Manatzaraioi Analytics")
+
     try:
         settings = Settings.from_secrets(st.secrets)
     except (SafeError, FileNotFoundError):
-        st.error("Secure access is not configured. Set the required secrets listed in the README.")
+        st.error(
+            "Secure access is not configured. "
+            "Set the required secrets listed in the README."
+        )
         st.stop()
 
+    # Operator authentication
     if not st.session_state.get("operator_authenticated"):
         with st.form("operator_login"):
-            st.text_input("Operator access password", type="password", key="operator_password")
+            st.text_input(
+                "Operator access password",
+                type="password",
+                key="operator_password",
+            )
             submitted = st.form_submit_button("Unlock")
+
         if submitted:
-            candidate = st.session_state.pop("operator_password", "")
+            candidate = st.session_state.pop(
+                "operator_password", ""
+            )
+
             if password_matches(candidate, settings.app_password):
                 st.session_state.operator_authenticated = True
                 st.rerun()
+
             st.error("Access denied.")
+
         st.stop()
 
     if st.button("Disconnect"):
         disconnect(st.session_state, store)
         st.rerun()
 
-    # Manual Yahoo HTML import
-    st.divider()
-    st.subheader("🏀 Import Matchup HTML")
+    # HTML / JSON import is available after operator authentication,
+    # even while Yahoo Fantasy API access is pending.
+    render_matchup_import()
 
-    uploaded_file = st.file_uploader(
-        "Upload a saved Yahoo matchup HTML file",
-        type=["html", "htm"],
-        help="Upload a locally saved matchup page. No Yahoo API access required.",
-    )
-
-    if uploaded_file is not None:
-        if uploaded_file.size > 5 * 1024 * 1024:
-            st.error("HTML file exceeds the 5 MB limit.")
-        else:
-            try:
-                html = uploaded_file.getvalue().decode("utf-8-sig")
-                records = parse_matchup_html(html)
-                df = pd.DataFrame(records)
-
-                st.success(
-                    f"Successfully parsed Week {records[0]['week']}!"
-                )
-
-                st.dataframe(
-                    df,
-                    use_container_width=True,
-                    hide_index=True,
-                )
-
-                st.caption(
-                    "Preview only. No matchup data has been saved."
-                )
-
-            except (ValueError, UnicodeError) as error:
-                st.error(f"Could not parse matchup HTML: {error}")
-
+    # Existing Yahoo owner setup
     if not owner_setup_active(st.session_state, settings):
         st.session_state.pop("yahoo_discovery", None)
         st.session_state.pop("yahoo_setup_until", None)
+
         if st.session_state.get("yahoo_pending_mode") == "discover":
             old = st.session_state.pop("yahoo_pending", None)
+
             if old is not None:
                 store.cancel(old)
+
             st.session_state.pop("yahoo_pending_mode", None)
 
     discovering = settings.allowed_guid is None
+
     if discovering:
-        # No configured GUID can ever lead to normal connected/data access.
+        # Discovery never grants normal data access.
         st.session_state.pop("yahoo_tokens", None)
         st.session_state.pop("yahoo_verified", None)
+
         if not settings.discovery_enabled:
-            st.info("Account setup is incomplete. The owner must enable GUID discovery in Cloud Secrets.")
+            st.info(
+                "Account setup is incomplete. "
+                "The owner must enable GUID discovery in Cloud Secrets."
+            )
             st.stop()
+
         if not owner_setup_active(st.session_state, settings):
-            st.info("Owner setup discovers an account identifier. It does not authorize that account.")
+            st.info(
+                "Owner setup discovers an account identifier. "
+                "It does not authorize that account."
+            )
+
             with st.form("owner_setup"):
-                st.text_input("Owner setup password", type="password", key="owner_setup_password")
-                submitted = st.form_submit_button("Unlock owner setup")
+                st.text_input(
+                    "Owner setup password",
+                    type="password",
+                    key="owner_setup_password",
+                )
+                submitted = st.form_submit_button(
+                    "Unlock owner setup"
+                )
+
             if submitted:
-                candidate = st.session_state.pop("owner_setup_password", "")
-                if password_matches(candidate, settings.owner_setup_password):
-                    st.session_state.yahoo_setup_until = time.monotonic() + 300
+                candidate = st.session_state.pop(
+                    "owner_setup_password", ""
+                )
+
+                if password_matches(
+                    candidate, settings.owner_setup_password
+                ):
+                    st.session_state.yahoo_setup_until = (
+                        time.monotonic() + 300
+                    )
                     st.rerun()
+
                 st.error("Access denied.")
+
             st.stop()
+
         result = st.session_state.get("yahoo_discovery")
+
         if result is not None:
             if time.monotonic() >= result.expires_at:
                 st.session_state.pop("yahoo_discovery", None)
             else:
-                st.warning("Account is not authorized yet. Verify that you signed in to the intended Yahoo account.")
+                st.warning(
+                    "Account is not authorized yet. Verify that "
+                    "you signed in to the intended Yahoo account."
+                )
                 st.code(result.guid, language=None)
-                st.info("Copy this GUID into YAHOO_ALLOWED_USER_GUID in Cloud Secrets, disable discovery, then reconnect. No tokens have been retained.")
+                st.info(
+                    "Copy this GUID into YAHOO_ALLOWED_USER_GUID "
+                    "in Cloud Secrets, disable discovery, "
+                    "then reconnect. No tokens have been retained."
+                )
                 st.stop()
 
+    # Existing Yahoo token handling
     tokens = st.session_state.get("yahoo_tokens")
+
     if tokens is not None and tokens.expired():
         st.session_state.pop("yahoo_tokens", None)
         st.session_state.pop("yahoo_verified", None)
@@ -146,51 +304,97 @@ def main():
         st.info("Yahoo connection expired. Connect again.")
 
     if tokens is None:
-        if st.button("Discover Yahoo GUID" if discovering else "Connect to Yahoo"):
+        if st.button(
+            "Discover Yahoo GUID"
+            if discovering
+            else "Connect to Yahoo"
+        ):
             old = st.session_state.pop("yahoo_pending", None)
+
             if old is not None:
                 store.cancel(old)
+
             try:
                 st.session_state.yahoo_pending = store.begin()
-                st.session_state.yahoo_pending_mode = "discover" if discovering else "connect"
+                st.session_state.yahoo_pending_mode = (
+                    "discover" if discovering else "connect"
+                )
             except SafeError as error:
                 st.error(str(error))
 
         pending = st.session_state.get("yahoo_pending")
+
         if pending is not None:
-            st.info("Keep this tab open. Authorize Yahoo in the new tab, then return here within five minutes.")
-            st.link_button("Authorize with Yahoo in a new tab", authorization_url(settings, pending))
+            st.info(
+                "Keep this tab open. Authorize Yahoo in the new tab, "
+                "then return here within five minutes."
+            )
+
+            st.link_button(
+                "Authorize with Yahoo in a new tab",
+                authorization_url(settings, pending),
+            )
+
             if st.button("Complete connection"):
                 try:
                     code = store.claim(pending)
+
                     if code is None:
-                        st.info("Waiting for Yahoo. Finish authorization in the other tab first.")
+                        st.info(
+                            "Waiting for Yahoo. Finish authorization "
+                            "in the other tab first."
+                        )
                     else:
                         st.session_state.pop("yahoo_pending", None)
-                        mode = st.session_state.pop("yahoo_pending_mode", None)
-                        if mode != ("discover" if discovering else "connect"):
-                            raise SafeError("Connection mode changed. Start a new connection.")
+
+                        mode = st.session_state.pop(
+                            "yahoo_pending_mode", None
+                        )
+
+                        if mode != (
+                            "discover" if discovering else "connect"
+                        ):
+                            raise SafeError(
+                                "Connection mode changed. "
+                                "Start a new connection."
+                            )
+
                         tokens = exchange_code(settings, code)
+
                         if discovering:
-                            # Owner authorization is checked again after network I/O.
                             guid = fetch_user_guid(tokens)
                             del tokens
-                            if not owner_setup_active(st.session_state, settings):
-                                raise SafeError("Owner setup expired. Unlock setup and start again.")
+
+                            if not owner_setup_active(
+                                st.session_state, settings
+                            ):
+                                raise SafeError(
+                                    "Owner setup expired. Unlock "
+                                    "setup and start again."
+                                )
+
                             st.session_state.yahoo_discovery = Discovery(
-                                guid, st.session_state.yahoo_setup_until,
+                                guid,
+                                st.session_state.yahoo_setup_until,
                             )
+
                             st.rerun()
-                        # Account verification is also the minimal authenticated API test.
-                        test_authorized_user(tokens, settings.allowed_guid)
+
+                        # Verify the authorized Yahoo account.
+                        test_authorized_user(
+                            tokens, settings.allowed_guid
+                        )
+
                         st.session_state.yahoo_tokens = tokens
                         st.session_state.yahoo_verified = True
                         st.rerun()
+
                 except SafeError as error:
                     store.cancel(pending)
                     st.session_state.pop("yahoo_pending", None)
                     st.session_state.pop("yahoo_pending_mode", None)
                     st.error(str(error))
+
         st.stop()
 
     if st.button("Run read-only API test"):
@@ -201,8 +405,16 @@ def main():
             st.session_state.pop("yahoo_verified", None)
             st.error(str(error))
             st.stop()
-    st.success("Authorized Yahoo account connected. Read-only Fantasy API test passed (HTTP 200).")
-    st.caption("No league data is displayed or stored. Connection ends on session loss, expiry, or Disconnect.")
+
+    st.success(
+        "Authorized Yahoo account connected. "
+        "Read-only Fantasy API test passed (HTTP 200)."
+    )
+
+    st.caption(
+        "No league data is displayed or stored. "
+        "Connection ends on session loss, expiry, or Disconnect."
+    )
 
 
 if __name__ == "__main__":
