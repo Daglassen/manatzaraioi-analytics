@@ -59,11 +59,19 @@ def parse_matchup_html(html: str) -> list[dict]:
         if len(cells) != expected_columns:
             raise ValueError("Unexpected number of statistic cells")
 
-        team_link = cells[0].select_one(
-            f'a[href*="/nba/{league_id}/"]'
+        team_link = next(
+            (
+                link
+                for link in cells[0].select(
+                    f'a[href*="/nba/{league_id}/"]'
+                )
+                if link.get_text(" ", strip=True)
+            ),
+            None,
         )
+
         if team_link is None:
-            raise ValueError("Team link not found")
+            raise ValueError("Team name link not found")
 
         team_name = team_link.get_text(" ", strip=True)
         team_url = urlparse(team_link.get("href", ""))
