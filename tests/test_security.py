@@ -249,6 +249,30 @@ class HttpTests(unittest.TestCase):
         with self.assertRaisesRegex(SafeError, "approval or permissions"):
             verify_user(self.tokens, SETTINGS.allowed_guid)
 
+    def test_http_403_identifies_token_exchange_without_exposing_secrets(self):
+        self.response.status_code = 403
+        with self.assertRaises(SafeError) as caught:
+            exchange_code(SETTINGS, "synthetic-code")
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("Yahoo token exchange:"))
+        self.assertIn("HTTP 403", message)
+        self.assertNotIn("GET /users", message)
+        for private in ("synthetic-code", "synthetic-secret", "synthetic-access", "private body"):
+            self.assertNotIn(private, message)
+        self.assertEqual(self.session.request.call_count, 1)
+
+    def test_http_403_identifies_fantasy_get_without_exposing_secrets(self):
+        self.response.status_code = 403
+        with self.assertRaises(SafeError) as caught:
+            verify_user(self.tokens, SETTINGS.allowed_guid)
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("Yahoo Fantasy API GET /users;use_login=1:"))
+        self.assertIn("HTTP 403", message)
+        self.assertNotIn("token exchange", message)
+        for private in ("synthetic-guid", "synthetic-access", "synthetic-secret", "private body"):
+            self.assertNotIn(private, message)
+        self.assertEqual(self.session.request.call_count, 1)
+
     def test_transport_and_json_errors_never_include_exception_details(self):
         for exception in (requests.Timeout("synthetic-secret"),
                           requests.ConnectionError("synthetic-access")):

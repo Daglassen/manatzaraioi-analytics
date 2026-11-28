@@ -196,6 +196,7 @@ class Tokens:
 
 def _http_json(method, url, *, token_exchange=False, **kwargs):
     """Fixed endpoints only. No redirects, retries, HTTP debugging, or raw errors."""
+    stage = "Yahoo token exchange" if token_exchange else "Yahoo Fantasy API GET /users;use_login=1"
     try:
         with requests.Session() as session:
             # Do not let local .netrc credentials override the Bearer header.
@@ -219,7 +220,7 @@ def _http_json(method, url, *, token_exchange=False, **kwargs):
                         message = "Yahoo could not complete authorization. Start a new connection and check app configuration."
                     else:
                         message = "Yahoo could not complete the read-only request."
-                    raise SafeError(f"{message} (HTTP {status})")
+                    raise SafeError(f"{stage}: {message} (HTTP {status})")
                 data = response.json()
                 if not isinstance(data, dict):
                     raise SafeError("Yahoo returned an unexpected response.")
