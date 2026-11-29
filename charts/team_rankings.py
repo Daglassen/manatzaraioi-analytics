@@ -55,22 +55,7 @@ def render_team_rankings():
 
     
     # The team ID is stable across name changes.
-    numeric_cols = [
-        "fgm", "fga", "ftm", "fta", "three_pm", "pts", "reb", "ast",
-        "stl", "blk", "turnovers", "dd", "matchup_score",
-    ]
-    for col in numeric_cols:
-        data[col] = pd.to_numeric(data[col], errors="coerce").fillna(0)
-
-    totals = data.groupby("team_id", as_index=False)[numeric_cols].sum()
-    names = (data.sort_values("week")
-             .drop_duplicates("team_id", keep="last")[["team_id", "team_name"]])
-    totals = totals.merge(names, on="team_id", how="left")
-
-    # Don't sum/average percentages: use all attempts over all saved weeks.
-    totals["fg_pct"] = totals["fgm"].div(totals["fga"].replace(0, float("nan"))) * 100
-    totals["ft_pct"] = totals["ftm"].div(totals["fta"].replace(0, float("nan"))) * 100
-    totals["ast_to"] = totals["ast"].div(totals["turnovers"].replace(0, float("nan")))
+    totals = calculate_team_rankings(data)
 
     weeks = sorted(data["week"].unique())
     st.caption(
