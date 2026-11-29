@@ -1,6 +1,7 @@
 import json
 import time
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -208,13 +209,10 @@ def render_matchup_import():
                 except (ValueError, KeyError) as error:
                     st.error(f"Cannot save this export: {error}")
                 except Exception:
-                    # Log the real error on the server, not in the app.
+                    # Keep database errors out of the browser; log for operator debugging.
                     import logging
                     logging.exception("Supabase weekly save failed")
-                
-                    st.error(
-                        "Database save failed. Check the Streamlit Cloud logs."
-                    )
+                    st.error("Database save failed. Check the Streamlit Cloud logs.")
                 else:
                     st.success(
                         f"Week {records[0]['week']} saved: 12 teams! "
@@ -231,6 +229,130 @@ def render_matchup_import():
 
     except (ValueError, UnicodeError, TypeError, KeyError) as error:
         st.error(f"Could not parse import: {error}")
+
+
+
+# Ranking columns. Values are TOTALS across saved weeks, except shooting
+# percentages and assist/turnover ratio, which are recomputed from totals.
+RANKING_CATEGORIES = {
+    "Points (PTS)": ("pts", False),
+    "Rebounds (REB)": ("reb", False),
+    "Assists (AST)": ("ast", False),
+    "Three-pointers (3PM)": ("three_pm", False),
+    "Steals (STL)": ("stl", False),
+    "Blocks (BLK)": ("blk", False),
+    "Double-doubles (DD)": ("dd", False),
+    "Field Goal % (FG%)": ("fg_pct", False),
+    "Free Throw % (FT%)": ("ft_pct", False),
+    "Assist / Turnover (A/T)": ("ast_to", False),
+    "Turnovers (TO)": ("turnovers", True),
+    "Matchup category wins": ("matchup_score", False),
+}
+
+
+def load_weekly_team_stats():
+    """Fetch only our league's saved statistics from protected Supabase."""
+    url = st.secrets.get("SUPABASE_URL")
+    key = st.secrets.get("SUPABASE_SECRET_KEY")
+    if not url or not key:
+        raise RuntimeError("Supabase credentials not configured")
+    client = create_client(url, key)
+    columns = (
+        "league_id,week,team_id,team_name,fgm,fga,ftm,fta,"
+        "three_pm,pts,reb,ast,stl,blk,turnovers,dd,matchup_score"
+    )
+    response = (
+        client.table("weekly_team_stats")
+        .select(columns)
+        .eq("league_id", 48560)
+        .order("week")
+        .range(0, 999)
+        .execute()
+    )
+    return pd.DataFrame(response.data or [])
+
+
+def render_team_rankings():
+    """Rank all fantasy teams by cumulative category performance."""
+    st.divider()
+    st.subheader("🏆 League Rankings")
+
+    try:
+        data = load_weekly_team_stats()
+    except Exception:
+        import logging
+        logging.exception("Failed to read Supabase rankings")
+        st.error("Could not load league rankings. Check Streamlit Cloud logs.")
+        return
+
+    if data.empty:
+        st.info("No saved weeks yet. Import and save a weekly JSON first.")
+        return
+
+    # The team ID is stable across name changes.
+    numeric_cols = [
+        "fgm", "fga", "ftm", "fta", "three_pm", "pts", "reb", "ast",
+        "stl", "blk", "turnovers", "dd", "matchup_score",
+    ]
+    for col in numeric_cols:
+        data[col] = pd.to_numeric(data[col], errors="coerce").fillna(0)
+
+    totals = data.groupby("team_id", as_index=False)[numeric_cols].sum()
+    names = (data.sort_values("week")
+             .drop_duplicates("team_id", keep="last")[["team_id", "team_name"]])
+    totals = totals.merge(names, on="team_id", how="left")
+
+    # Don't sum/average percentages: use all attempts over all saved weeks.
+    totals["fg_pct"] = totals["fgm"].div(totals["fga"].replace(0, float("nan"))) * 100
+    totals["ft_pct"] = totals["ftm"].div(totals["fta"].replace(0, float("nan"))) * 100
+    totals["ast_to"] = totals["ast"].div(totals["turnovers"].replace(0, float("nan")))
+
+    weeks = sorted(data["week"].unique())
+    st.caption(
+        f"{len(weeks)} saved weeks (Week {weeks[0]}–{weeks[-1]}) · "
+        f"{totals['team_id'].nunique()} fantasy teams. "
+        "Totals across all saved weeks; percentages are attempt-weighted."
+    )
+
+    category = st.selectbox("Choose a category", list(RANKING_CATEGORIES))
+    key, lower_is_better = RANKING_CATEGORIES[category]
+    ranked = totals[["team_name", key]].rename(columns={key: "value"})
+    ranked = ranked.dropna(subset=["value"]).sort_values(
+        "value", ascending=lower_is_better, kind="stable"
+    ).reset_index(drop=True)
+
+    if ranked.empty:
+        st.info("This category has no valid data yet.")
+        return
+
+    ordered_teams = ranked["team_name"].tolist()
+    chart = (
+        alt.Chart(ranked)
+        .mark_bar(cornerRadiusEnd=4)
+        .encode(
+            x=alt.X("value:Q", title=category),
+            y=alt.Y("team_name:N", sort=ordered_teams, title=None),
+            tooltip=[
+                alt.Tooltip("team_name:N", title="Team"),
+                alt.Tooltip("value:Q", title=category, format=",.2f"),
+            ],
+        )
+        .properties(height=max(340, 35 * len(ranked)))
+    )
+    st.altair_chart(chart, width="stretch")
+
+    table = ranked.copy()
+    table.insert(0, "Rank", range(1, len(table) + 1))
+    table.columns = ["Rank", "Team", "Value"]
+    if key in ("fg_pct", "ft_pct"):
+        table["Value"] = table["Value"].map(lambda v: f"{v:.2f}%")
+    elif key == "ast_to":
+        table["Value"] = table["Value"].map(lambda v: f"{v:.2f}")
+    else:
+        table["Value"] = table["Value"].map(lambda v: f"{v:,.0f}")
+    st.dataframe(table, width="stretch", hide_index=True)
+    if lower_is_better:
+        st.caption("For turnovers, fewer is better. Raw totals are not pace-adjusted.")
 
 
 def main():
@@ -280,6 +402,7 @@ def main():
     # HTML / JSON import is available after operator authentication,
     # even while Yahoo Fantasy API access is pending.
     render_matchup_import()
+    render_team_rankings()
 
     # Existing Yahoo owner setup
     if not owner_setup_active(st.session_state, settings):
