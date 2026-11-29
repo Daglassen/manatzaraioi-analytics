@@ -234,24 +234,6 @@ def render_matchup_import():
 
 
 
-# Ranking columns. Values are TOTALS across saved weeks, except shooting
-# percentages and assist/turnover ratio, which are recomputed from totals.
-RANKING_CATEGORIES = {
-    "Points (PTS)": ("pts", False),
-    "Rebounds (REB)": ("reb", False),
-    "Assists (AST)": ("ast", False),
-    "Three-pointers (3PM)": ("three_pm", False),
-    "Steals (STL)": ("stl", False),
-    "Blocks (BLK)": ("blk", False),
-    "Double-doubles (DD)": ("dd", False),
-    "Field Goal % (FG%)": ("fg_pct", False),
-    "Free Throw % (FT%)": ("ft_pct", False),
-    "Assist / Turnover (A/T)": ("ast_to", False),
-    "Turnovers (TO)": ("turnovers", True),
-    "Matchup category wins": ("matchup_score", False),
-}
-
-
 
 def main():
     store = transaction_store()
