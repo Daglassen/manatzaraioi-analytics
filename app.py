@@ -6,6 +6,8 @@ import pandas as pd
 import streamlit as st
 
 from ingestion.yahoo_html_parser import parse_matchup_html
+from charts.team_rankings import render_team_rankings
+
 from supabase import create_client
 from yahoo_oauth import (
     CALLBACK_KEYS, SafeError, Settings, TransactionStore, authorization_url,
