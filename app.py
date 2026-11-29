@@ -288,7 +288,20 @@ def render_team_rankings():
     if data.empty:
         st.info("No saved weeks yet. Import and save a weekly JSON first.")
         return
+    
+    weeks = sorted(data["week"].unique())
+    
+    selected_week = st.selectbox(
+        "Choose a week",
+        ["All Weeks"] + [f"Week {int(w)}" for w in weeks],
+    )
+    
+    if selected_week != "All Weeks":
+        week_number = int(selected_week.split()[-1])
+        data = data[data["week"] == week_number].copy()
 
+
+    
     # The team ID is stable across name changes.
     numeric_cols = [
         "fgm", "fga", "ftm", "fta", "three_pm", "pts", "reb", "ast",
