@@ -208,10 +208,12 @@ def render_matchup_import():
                 except (ValueError, KeyError) as error:
                     st.error(f"Cannot save this export: {error}")
                 except Exception:
-                    # Do not expose server credentials or database responses.
+                    # Log the real error on the server, not in the app.
+                    import logging
+                    logging.exception("Supabase weekly save failed")
+                
                     st.error(
-                        "Database save failed. Check the Supabase table, "
-                        "Streamlit Secrets, and Cloud logs."
+                        "Database save failed. Check the Streamlit Cloud logs."
                     )
                 else:
                     st.success(
