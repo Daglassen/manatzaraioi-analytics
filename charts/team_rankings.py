@@ -105,12 +105,3 @@ def render_team_rankings():
         st.caption("For turnovers, fewer is better. Raw totals are not pace-adjusted.")
 
 
-
-def calculate_team_rankings(data):
-    """Calculate cumulative team statistics for the selected weeks."""
-
-totals = calculate_team_rankings(data)
-
-    return totals
-
-
