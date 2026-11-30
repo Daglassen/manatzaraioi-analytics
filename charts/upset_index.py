@@ -196,24 +196,46 @@ def render_upset_index():
         threshold,
     )
 
+
+    max_abs = max(
+        1,
+        int(category_totals["lucky_wins"].max()),
+        int(category_totals["unlucky_losses"].max()),
+    )
+
     chart = (
         alt.Chart(category_totals)
+        .transform_fold(
+            ["lucky_wins", "unlucky_losses"],
+            as_=["result_type", "count"],
+        )
+        .transform_calculate(
+            signed_count=(
+                "datum.result_type === 'unlucky_losses' "
+                "? -datum.count : datum.count"
+            )
+        )
         .mark_bar(cornerRadiusEnd=4)
         .encode(
             x=alt.X(
-                "luck_index:Q",
-                title="Net Luck Index",
+                "signed_count:Q",
+                title="Unlucky Losses / Lucky Wins",
+                scale=alt.Scale(domain=[-max_abs, max_abs]),
                 axis=alt.Axis(format="d", tickMinStep=1),
+                stack=None,
             ),
             y=alt.Y(
                 "category:N",
                 sort=CATEGORY_ORDER,
                 title=None,
             ),
-            color=alt.condition(
-                alt.datum.luck_index < 0,
-                alt.value("#E05252"),
-                alt.value("#2BAE66"),
+            color=alt.Color(
+                "result_type:N",
+                scale=alt.Scale(
+                    domain=["lucky_wins", "unlucky_losses"],
+                    range=["#2BAE66", "#E05252"],
+                ),
+                legend=None,
             ),
             tooltip=[
                 alt.Tooltip("category:N", title="Category"),
