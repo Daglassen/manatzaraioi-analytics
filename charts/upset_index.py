@@ -5,7 +5,8 @@ import logging
 
 from database.upset_stats import load_upset_stats
 from analytics.upset_index import calculate_upset_index
-
+from analytics.upset_index import calculate_category_luck
+from analytics.category_rankings import CATEGORY_ORDER
 
 BASELINES = {
     "All previous weeks": 0,
@@ -78,6 +79,8 @@ def render_upset_index():
             key="upset_category",
         )
 
+    
+    category_luck_data = data.copy()
     if selected_week != "All Weeks":
         week = int(selected_week.split()[-1])
         data = data[data["week"] == week].copy()
@@ -163,5 +166,68 @@ def render_upset_index():
     st.caption(
         "Expected results are based on previous weeks only. "
         "Week 1 is excluded. Luck Index = Lucky Wins - Unlucky Losses."
+
+
+    st.divider()
+    st.subheader("🍀 Luck by Category")
+
+    teams = (
+        category_luck_data.sort_values("week")
+        .drop_duplicates("team_id", keep="last")
+        .sort_values("team_name")
     )
+
+    team_names = teams.set_index("team_id")["team_name"].to_dict()
+    team_ids = teams["team_id"].tolist()
+
+    selected_team = st.selectbox(
+        "Select team",
+        options=team_ids,
+        index=team_ids.index(6) if 6 in team_ids else 0,
+        format_func=lambda team_id: team_names[team_id],
+        key="luck_category_team",
+    )
+
+    category_totals = calculate_category_luck(
+        category_luck_data,
+        selected_team,
+        threshold,
+    )
+
+    chart = (
+        alt.Chart(category_totals)
+        .mark_bar(cornerRadiusEnd=4)
+        .encode(
+            x=alt.X(
+                "luck_index:Q",
+                title="Net Luck Index",
+                axis=alt.Axis(format="d", tickMinStep=1),
+            ),
+            y=alt.Y(
+                "category:N",
+                sort=CATEGORY_ORDER,
+                title=None,
+            ),
+            color=alt.condition(
+                alt.datum.luck_index < 0,
+                alt.value("#E05252"),
+                alt.value("#2BAE66"),
+            ),
+            tooltip=[
+                alt.Tooltip("category:N", title="Category"),
+                alt.Tooltip("lucky_wins:Q", title="Lucky Wins"),
+                alt.Tooltip("unlucky_losses:Q", title="Unlucky Losses"),
+                alt.Tooltip("luck_index:Q", title="Net Luck Index"),
+            ],
+        )
+        .properties(height=385)
+    )
+
+    st.altair_chart(chart, width="stretch")
+
+    st.caption(
+        "Category luck is calculated using the selected "
+        "historical baseline, week and threshold."
+    )
+)
 
