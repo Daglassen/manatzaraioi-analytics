@@ -107,7 +107,11 @@ def render_upset_index():
         alt.Chart(ranked)
         .mark_bar(cornerRadiusEnd=4)
         .encode(
-            x=alt.X(f"{metric_col}:Q", title=metric),
+            x=alt.X(
+                f"{metric_col}:Q",
+                title=metric,
+                axis=alt.Axis(format="d", tickMinStep=1),
+            ),
             y=alt.Y(
                 "team_name:N",
                 sort=ranked["team_name"].tolist(),
