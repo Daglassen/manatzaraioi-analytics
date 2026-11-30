@@ -8,6 +8,7 @@ import streamlit as st
 from ingestion.yahoo_html_parser import parse_matchup_html
 from charts.team_rankings import render_team_rankings
 from charts.upset_index import render_upset_index
+from charts.team_strength import render_team_strength
 
 from supabase import create_client
 from yahoo_oauth import (
@@ -285,6 +286,7 @@ def main():
     render_matchup_import()
     render_team_rankings()
     render_upset_index()
+    render_team_strength()
 
     # Existing Yahoo owner setup
     if not owner_setup_active(st.session_state, settings):
