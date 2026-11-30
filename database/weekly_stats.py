@@ -10,10 +10,13 @@ def load_weekly_team_stats():
     if not url or not key:
         raise RuntimeError("Supabase credentials not configured")
     client = create_client(url, key)
+
     columns = (
-        "league_id,week,team_id,team_name,fgm,fga,ftm,fta,"
-        "three_pm,pts,reb,ast,stl,blk,turnovers,dd,matchup_score"
+        "league_id,week,team_id,team_name,opponent_id,"
+        "fgm,fga,ftm,fta,three_pm,pts,reb,ast,stl,blk,"
+        "turnovers,dd,matchup_score"
     )
+
     response = (
         client.table("weekly_team_stats")
         .select(columns)
