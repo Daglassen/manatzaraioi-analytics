@@ -80,14 +80,16 @@ def render_upset_index():
         )
 
     
-    category_luck_data = data.copy()
     if selected_week != "All Weeks":
         week = int(selected_week.split()[-1])
         data = data[data["week"] == week].copy()
 
+    category_luck_data = data.copy()
+
     if selected_category != "All Categories":
         data = data[data["category"] == selected_category].copy()
 
+    
     totals = calculate_upset_index(data, threshold)
 
     if totals.empty:
@@ -166,7 +168,7 @@ def render_upset_index():
     st.caption(
         "Expected results are based on previous weeks only. "
         "Week 1 is excluded. Luck Index = Lucky Wins - Unlucky Losses."
-
+    )
 
     st.divider()
     st.subheader("🍀 Luck by Category")
@@ -229,5 +231,5 @@ def render_upset_index():
         "Category luck is calculated using the selected "
         "historical baseline, week and threshold."
     )
-)
+
 
