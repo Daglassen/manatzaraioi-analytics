@@ -80,7 +80,14 @@ def render_team_rankings():
         alt.Chart(ranked)
         .mark_bar(cornerRadiusEnd=4)
         .encode(
-            x=alt.X("value:Q", title=category),
+            x=alt.X(
+                "value:Q",
+                title=category,
+                axis=alt.Axis(
+                    format=".2f" if key in ("fg_pct", "ft_pct", "ast_to") else "d",
+                    tickMinStep=0.01 if key in ("fg_pct", "ft_pct", "ast_to") else 1,
+                ),
+            ),
             y=alt.Y("team_name:N", sort=ordered_teams, title=None),
             tooltip=[
                 alt.Tooltip("team_name:N", title="Team"),
