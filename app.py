@@ -7,6 +7,7 @@ import streamlit as st
 
 from ingestion.yahoo_html_parser import parse_matchup_html
 from charts.team_rankings import render_team_rankings
+from charts.upset_index import render_upset_index
 
 from supabase import create_client
 from yahoo_oauth import (
@@ -283,6 +284,7 @@ def main():
     # even while Yahoo Fantasy API access is pending.
     render_matchup_import()
     render_team_rankings()
+    render_upset_index()
 
     # Existing Yahoo owner setup
     if not owner_setup_active(st.session_state, settings):
