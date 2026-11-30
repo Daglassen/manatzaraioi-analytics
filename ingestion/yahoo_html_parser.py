@@ -106,7 +106,7 @@ def parse_matchup_html(html: str) -> list[dict]:
                 record[column] = int(value)
 
             elif column in DECIMAL_COLUMNS:
-                record[column] = float(value)
+                record[column] = float(value.rstrip("*").strip())
 
         record["matchup_score"] = int(
             cells[-1].get_text(" ", strip=True)
