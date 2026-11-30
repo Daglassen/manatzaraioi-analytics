@@ -48,7 +48,43 @@ def calculate_upset_index(data, threshold=10):
     totals["luck_index"] = (
         totals["lucky_wins"] - totals["unlucky_losses"]
     )
+    
 
     return totals.sort_values(
         "luck_index", ascending=False
     ).reset_index(drop=True)
+
+
+
+
+def calculate_category_luck(data, team_id, threshold=10):
+
+    data = data[data["team_id"] == team_id].copy()
+
+    if data.empty:
+        return pd.DataFrame()
+
+    significant = (
+        (data["expected_gap_pct"] >= threshold)
+        | data["zero_baseline_gap"]
+    )
+
+    data["lucky_win"] = (
+        (data["upset_win"] == 1) & significant
+    ).astype(int)
+
+    data["unlucky_loss"] = (
+        (data["upset_loss"] == 1) & significant
+    ).astype(int)
+
+    totals = data.groupby("category", as_index=False).agg(
+        lucky_wins=("lucky_win", "sum"),
+        unlucky_losses=("unlucky_loss", "sum"),
+    )
+
+    totals["luck_index"] = (
+        totals["lucky_wins"] - totals["unlucky_losses"]
+    )
+
+    return totals
+
