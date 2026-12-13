@@ -9,6 +9,8 @@ from ingestion.yahoo_html_parser import parse_matchup_html
 from charts.team_rankings import render_team_rankings
 from charts.upset_index import render_upset_index
 from charts.team_strength import render_team_strength
+from charts.league_benchmark import render_league_benchmark
+
 
 from supabase import create_client
 from yahoo_oauth import (
@@ -287,6 +289,7 @@ def main():
     render_team_rankings()
     render_upset_index()
     render_team_strength()
+    render_league_benchmark()
 
     # Existing Yahoo owner setup
     if not owner_setup_active(st.session_state, settings):
