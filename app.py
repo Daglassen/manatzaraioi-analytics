@@ -10,6 +10,7 @@ from charts.team_rankings import render_team_rankings
 from charts.upset_index import render_upset_index
 from charts.team_strength import render_team_strength
 from charts.league_benchmark import render_league_benchmark
+from charts.clutch_index import render_clutch_index
 
 
 from supabase import create_client
@@ -288,8 +289,9 @@ def main():
     render_matchup_import()
     render_team_rankings()
     render_upset_index()
-    render_team_strength()
     render_league_benchmark()
+    render_clutch_index()
+    render_team_strength()
 
     # Existing Yahoo owner setup
     if not owner_setup_active(st.session_state, settings):
